@@ -5,6 +5,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
 import java.util.Collection;
+import java.util.List;
 
 // Why we need this class ?
 // Because spring security works on UserDetails polymorphic type for auth
@@ -21,7 +22,7 @@ public class AuthPassengerDetails extends Passenger implements UserDetails {
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return null;
+        return List.of(); // roles come in plan phase 1
     }
 
     @Override

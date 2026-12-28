@@ -38,8 +38,8 @@ public class SpringSecurity implements WebMvcConfigurer {
                 .cors(cors -> cors.disable())
                 .authorizeHttpRequests(auth ->
                         auth
-                        .requestMatchers("api/v1/auth/signup/*").permitAll()
-                        .requestMatchers("api/v1/auth/signin/*").permitAll()
+                        .requestMatchers("/api/v1/auth/signup/*").permitAll()
+                        .requestMatchers("/api/v1/auth/signin/*").permitAll()
                         .requestMatchers("/api/v1/auth/validate").permitAll()
                 )
                 .authenticationProvider(authenticationProvider())
@@ -49,8 +49,7 @@ public class SpringSecurity implements WebMvcConfigurer {
 
     @Bean
     public AuthenticationProvider authenticationProvider() {
-        DaoAuthenticationProvider authenticationProvider = new DaoAuthenticationProvider();
-        authenticationProvider.setUserDetailsService(userDetailsService());
+        DaoAuthenticationProvider authenticationProvider = new DaoAuthenticationProvider(userDetailsService());
         authenticationProvider.setPasswordEncoder(passwordEncoder());
         return authenticationProvider;
     }
