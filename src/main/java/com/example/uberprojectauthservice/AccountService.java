@@ -2,6 +2,7 @@ package com.example.uberprojectauthservice;
 
 import com.example.contracts.App;
 import com.example.contracts.UserRegistered;
+import com.example.kafkasupport.Outbox;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -11,10 +12,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
-import java.util.UUID;
 
 /** Signup, verification and passwords. */
 @Service
@@ -59,8 +58,7 @@ public class AccountService {
         } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This email or phone number is already registered.");
         }
-        outbox.add(UserRegistered.TOPIC, account.getId().toString(), new UserRegistered(UUID.randomUUID().toString(), Instant.now(),
-                account.getId(), app, request.name(), request.phoneNumber()));
+        outbox.add(UserRegistered.of(account.getId(), app, request.name(), request.phoneNumber()));
         messages.verifyEmail(account.getEmail(), app, oneTimeTokens.createLink(account.getId(), OneTimeTokens.Purpose.VERIFY_EMAIL, Duration.ofHours(24)));
         return view(account, app);
     }

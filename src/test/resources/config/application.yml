@@ -4,6 +4,10 @@ eureka:
     enabled: false
 outbox:
   relay: false
+spring:
+  kafka:
+    admin:
+      auto-create: false
 MYSQL_ROOT_PASSWORD: unused
 SERVICE_SECRET: test-only-service-secret
 DATA_KEY: test-only-data-key
