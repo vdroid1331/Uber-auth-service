@@ -8,6 +8,9 @@ spring:
     url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/uber_auth?createDatabaseIfNotExist=true
     username: root
     password: ${MYSQL_ROOT_PASSWORD}
+    hikari:
+      # MySQL's default also locks the gaps around a row, so two new people could block each other
+      transaction-isolation: TRANSACTION_READ_COMMITTED
   jpa:
     open-in-view: false
     hibernate:

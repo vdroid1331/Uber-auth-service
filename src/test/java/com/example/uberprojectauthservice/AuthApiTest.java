@@ -33,8 +33,13 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import java.security.KeyPairGenerator;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -67,6 +72,10 @@ class AuthApiTest {
     private JwtDecoder decoder;
     @Autowired
     private SigningKeys keys;
+    @Autowired
+    private OneTimeTokens tokens;
+    @Autowired
+    private Totp totp;
     @MockitoBean
     private JavaMailSender mail;
 
@@ -331,6 +340,27 @@ class AuthApiTest {
         assertThat(post("signin/totp", null, json("{'challenge':'%s','code':'%s'}", third, recovery.getFirst()))).hasStatus(401);
         assertThat(db.sql("select totp_secret from user_account where email = ?").param(email).query(String.class).single())
                 .doesNotContain(read(setup, "$.totpSecret").toString());
+    }
+
+    @Test
+    void newPeopleAndStaffDoNotBlockEachOther() throws Exception {
+        List<Long> users = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            users.add(((Number) read(signUp(App.RIDER, "parallel" + i + "@example.com"), "$.id")).longValue());
+        }
+        try (ExecutorService threads = Executors.newFixedThreadPool(users.size())) {
+            for (int round = 0; round < 10; round++) {
+                db.sql("delete from recovery_code where user_id in (:users)").param("users", users).update();
+                db.sql("delete from one_time_token where user_id in (:users)").param("users", users).update();
+                List<Callable<Integer>> work = users.stream().<Callable<Integer>>map(id -> () -> {
+                    tokens.createLink(id, OneTimeTokens.Purpose.SECOND_FACTOR, Duration.ofMinutes(5));
+                    return totp.finishSetup(id).size();
+                }).toList();
+                for (Future<Integer> done : threads.invokeAll(work)) {
+                    assertThat(done.get()).isEqualTo(10);
+                }
+            }
+        }
     }
 
     @Test
