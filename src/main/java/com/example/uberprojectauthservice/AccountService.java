@@ -3,6 +3,7 @@ package com.example.uberprojectauthservice;
 import com.example.contracts.App;
 import com.example.contracts.UserRegistered;
 import com.example.kafkasupport.Outbox;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -20,7 +21,7 @@ import java.util.Locale;
 public class AccountService {
 
     record AccountView(Long id, String email, String phoneNumber, boolean emailVerified, boolean phoneVerified,
-                       List<String> roles, List<String> permissions) {
+                       List<String> roles, List<String> permissions, String language) {
     }
 
     private final UserAccountRepository accounts;
@@ -53,32 +54,33 @@ public class AccountService {
         account.setPhoneNumber(request.phoneNumber());
         account.setPasswordHash(hash(request.password()));
         account.getRoles().add(app.name());
+        account.setLanguage(Languages.of(LocaleContextHolder.getLocale()));
         try {
             accounts.saveAndFlush(account);
         } catch (DataIntegrityViolationException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This email or phone number is already registered.");
         }
         outbox.add(UserRegistered.of(account.getId(), app, request.name(), request.phoneNumber()));
-        messages.verifyEmail(account.getEmail(), app, oneTimeTokens.createLink(account.getId(), OneTimeTokens.Purpose.VERIFY_EMAIL, Duration.ofHours(24)));
+        messages.verifyEmail(account.getEmail(), account.getLanguage(), app, oneTimeTokens.createLink(account.getId(), OneTimeTokens.Purpose.VERIFY_EMAIL, Duration.ofHours(24)));
         return view(account, app);
     }
 
     @Transactional(readOnly = true)
     public AccountView me(Long userId, List<String> roles, List<String> permissions) {
         UserAccount a = get(userId);
-        return new AccountView(a.getId(), a.getEmail(), a.getPhoneNumber(), a.isEmailVerified(), a.isPhoneVerified(), roles, permissions);
+        return new AccountView(a.getId(), a.getEmail(), a.getPhoneNumber(), a.isEmailVerified(), a.isPhoneVerified(), roles, permissions, a.getLanguage());
     }
 
     AccountView view(UserAccount a, App app) {
         List<String> roles = a.rolesFor(app);
-        return new AccountView(a.getId(), a.getEmail(), a.getPhoneNumber(), a.isEmailVerified(), a.isPhoneVerified(), roles, accessTokens.permissions(roles));
+        return new AccountView(a.getId(), a.getEmail(), a.getPhoneNumber(), a.isEmailVerified(), a.isPhoneVerified(), roles, accessTokens.permissions(roles), a.getLanguage());
     }
 
     @Transactional
     public void sendEmailLink(Long userId, App app) {
         UserAccount account = get(userId);
         if (!account.isEmailVerified()) {
-            messages.verifyEmail(account.getEmail(), app, oneTimeTokens.createLink(userId, OneTimeTokens.Purpose.VERIFY_EMAIL, Duration.ofHours(24)));
+            messages.verifyEmail(account.getEmail(), account.getLanguage(), app, oneTimeTokens.createLink(userId, OneTimeTokens.Purpose.VERIFY_EMAIL, Duration.ofHours(24)));
         }
     }
 
@@ -93,7 +95,7 @@ public class AccountService {
         if (account.getPhoneNumber() == null) {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "This account has no phone number.");
         }
-        messages.phoneCode(account.getPhoneNumber(), oneTimeTokens.createCode(userId, OneTimeTokens.Purpose.VERIFY_PHONE, Duration.ofMinutes(10)));
+        messages.phoneCode(account.getPhoneNumber(), account.getLanguage(), oneTimeTokens.createCode(userId, OneTimeTokens.Purpose.VERIFY_PHONE, Duration.ofMinutes(10)));
     }
 
     // A wrong guess has to stay counted, so the exception must not undo it
@@ -109,7 +111,7 @@ public class AccountService {
     @Transactional
     public void forgotPassword(App app, String email) {
         accounts.findByEmail(normalise(email)).filter(UserAccount::isActive).filter(account -> !account.rolesFor(app).isEmpty())
-                .ifPresent(account -> messages.resetPassword(account.getEmail(), app,
+                .ifPresent(account -> messages.resetPassword(account.getEmail(), account.getLanguage(), app,
                         oneTimeTokens.createLink(account.getId(), OneTimeTokens.Purpose.RESET_PASSWORD, Duration.ofMinutes(30))));
     }
 
@@ -129,6 +131,11 @@ public class AccountService {
         }
         account.setPasswordHash(hash(next));
         sessions.endAll(userId);
+    }
+
+    @Transactional
+    public void setLanguage(Long userId, String language) {
+        get(userId).setLanguage(language);
     }
 
     private String hash(String password) {

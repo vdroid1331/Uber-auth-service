@@ -275,6 +275,20 @@ class AuthApiTest {
     }
 
     @Test
+    void messagesAreWrittenInTheLanguageOfThePerson() throws Exception {
+        String email = "hindi@example.com";
+        assertThat(mvc.post().uri("/api/v1/auth/signup/rider").header("Accept-Language", "hi-IN").contentType(MediaType.APPLICATION_JSON)
+                .content(json("{'email':'%s','password':'%s','name':'Asha','phoneNumber':'+91%d'}", email, PASSWORD, NUMBER.incrementAndGet())))
+                .hasStatus(201).bodyJson().extractingPath("$.language").isEqualTo("hi");
+        assertThat(mailTo(email, "(लिंक खोलें)")).isNotEmpty();
+        String token = access(signIn(App.RIDER, email, PASSWORD), App.RIDER);
+        assertThat(send(HttpMethod.PUT, "language", null, json("{'language':'xx'}"), token)).hasStatus(400);
+        assertThat(send(HttpMethod.PUT, "language", null, json("{'language':'ar'}"), token)).hasStatus(204);
+        assertThat(send(HttpMethod.POST, "phone/code", null, null, token)).hasStatus(202);
+        assertThat(mailTo("91" + NUMBER.get() + "@sms.local", "رمزك هو ([0-9]{6})")).hasSize(6);
+    }
+
+    @Test
     void passwordResetEndsEverySessionAndHidesUnknownEmails() {
         signUp(App.RIDER, "reset@example.com");
         Cookie cookie = refreshCookie(signIn(App.RIDER, "reset@example.com", PASSWORD));

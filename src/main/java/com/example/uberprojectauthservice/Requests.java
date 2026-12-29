@@ -40,6 +40,9 @@ final class Requests {
     record ChangePassword(@NotBlank @Size(max = 72) String currentPassword, @NotBlank @Size(min = 10, max = 72) String newPassword) {
     }
 
+    record Language(@NotNull @Pattern(regexp = "en|hi|ar") String language) {
+    }
+
     record Code(@NotBlank @Pattern(regexp = "[0-9]{6}") String code) {
     }
 

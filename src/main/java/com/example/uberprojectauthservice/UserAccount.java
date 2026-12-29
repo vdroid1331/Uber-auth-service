@@ -51,6 +51,8 @@ public class UserAccount {
     @CollectionTable(name = "user_role", joinColumns = @JoinColumn(name = "user_id"))
     @Column(name = "role")
     private Set<String> roles = new HashSet<>();
+    /** Of emails and text messages. */
+    private String language = Languages.ENGLISH;
     @CreationTimestamp
     private Instant createdAt;
 

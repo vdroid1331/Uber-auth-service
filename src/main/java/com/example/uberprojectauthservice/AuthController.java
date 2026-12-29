@@ -110,6 +110,13 @@ class AuthController {
         return accounts.me(userId(jwt), jwt.getClaimAsStringList("roles"), jwt.getClaimAsStringList("permissions"));
     }
 
+    /** For emails and text messages. The apps remember their own language, also before someone signs in. */
+    @PutMapping("/language")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void setLanguage(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Requests.Language request) {
+        accounts.setLanguage(userId(jwt), request.language());
+    }
+
     @GetMapping("/sessions")
     List<Sessions.SessionView> sessions(@AuthenticationPrincipal Jwt jwt) {
         return sessions.list(userId(jwt), jwt.getClaimAsString("sid"));

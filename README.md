@@ -26,6 +26,7 @@ All paths start with `/api/v1/auth`. The full list is at `/swagger-ui.html` whil
 | `POST /refresh`, `/signout` | Renew or end the session |
 | `GET /me`, `/sessions` | The signed-in account and its sessions |
 | `DELETE /sessions/{id}`, `/sessions` | End one session, or all |
+| `PUT /language` | The language of emails and text messages: `en`, `hi` or `ar`. At first it is the one the person signed up in |
 | `POST /email/link`, `/email/verify` | Verify the email address |
 | `POST /phone/code`, `/phone/verify` | Verify the phone number |
 | `POST /confirm` | Staff: enter a new authenticator code, which refunds, role changes and exports need. It counts for 10 minutes |
