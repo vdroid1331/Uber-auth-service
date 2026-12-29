@@ -28,11 +28,20 @@ All paths start with `/api/v1/auth`. The full list is at `/swagger-ui.html` whil
 | `DELETE /sessions/{id}`, `/sessions` | End one session, or all |
 | `POST /email/link`, `/email/verify` | Verify the email address |
 | `POST /phone/code`, `/phone/verify` | Verify the phone number |
+| `POST /confirm` | Staff: enter a new authenticator code, which refunds, role changes and exports need. It counts for 10 minutes |
+| `GET`, `POST /staff` | Staff with `staff:manage`: list staff, or invite someone by email |
+| `PUT /staff/{id}/roles`, `/staff/{id}/status` | Staff with `staff:manage`: change roles, suspend or restore |
+| `GET /roles`, `PUT /roles/{role}` | Staff with `staff:manage`: what each role may do |
+| `PUT /users/{id}/status` | Staff with `rider:manage` or `driver:approve`: suspend or restore a rider or driver |
 | `POST /password/forgot`, `/password/reset`, `PUT /password` | Reset or change the password |
 
 ## Roles
 
 `RIDER`, `DRIVER`, `SUPPORT_AGENT`, `OPS_MANAGER`, `FINANCE` and `SUPER_ADMIN`. Each role maps to permissions such as `driver:approve` in the database, and code checks the permissions.
+
+Nobody can change their own account or role, or give or take a permission they do not have. Only a super admin can make another one, and the super admin role always has every permission. An invitation is a link that works for three days.
+
+A suspended account cannot sign in, and its sessions end. `account.status` tells the entity service.
 
 The first super admin is created from `ADMIN_EMAIL` and `ADMIN_PASSWORD` when the service starts and there is none yet.
 

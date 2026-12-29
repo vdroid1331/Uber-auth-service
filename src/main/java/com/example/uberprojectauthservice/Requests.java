@@ -2,8 +2,12 @@ package com.example.uberprojectauthservice;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+
+import java.util.Set;
 
 /** What callers send. BCrypt accepts at most 72 bytes of password. */
 final class Requests {
@@ -37,5 +41,21 @@ final class Requests {
     }
 
     record Code(@NotBlank @Pattern(regexp = "[0-9]{6}") String code) {
+    }
+
+    /** From the authenticator app, or a recovery code. */
+    record Confirm(@NotBlank @Size(max = 32) String code) {
+    }
+
+    record Invite(@NotBlank @Email @Size(max = 255) String email, @NotEmpty Set<@NotBlank String> roles) {
+    }
+
+    record Roles(@NotNull Set<@NotBlank String> roles) {
+    }
+
+    record Permissions(@NotNull Set<@NotBlank String> permissions) {
+    }
+
+    record Suspension(@NotNull Boolean suspended, @NotBlank @Size(max = 500) String reason) {
     }
 }

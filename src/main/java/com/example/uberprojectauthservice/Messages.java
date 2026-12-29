@@ -34,6 +34,12 @@ class Messages {
                 + link(app, "reset-password", token) + "\n\nIf you did not ask for this, ignore this email.");
     }
 
+    @Async
+    public void invite(String email, String token) {
+        send(email, "You are invited to the admin panel", "Open this link to choose a password. It works for three days. You also need an authenticator app on your phone.\n\n"
+                + link(App.ADMIN, "reset-password", token));
+    }
+
     /** Text messages cost money, so in development they arrive in the test mailbox instead. */
     @Async
     public void phoneCode(String phoneNumber, String code) {

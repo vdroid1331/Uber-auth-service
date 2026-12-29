@@ -35,14 +35,14 @@ class AccessTokens {
         this.life = properties.accessTokenLife();
     }
 
-    String forUser(UserAccount account, App app, String sessionId) {
+    String forUser(UserAccount account, App app, String sessionId, Long secondFactorAt) {
         List<String> roles = account.rolesFor(app);
-        return sign(account.getId().toString(), roles, permissions(roles), sessionId, Instant.now().plus(life));
+        return sign(account.getId().toString(), roles, permissions(roles), sessionId, secondFactorAt, Instant.now().plus(life));
     }
 
     ServiceToken forService(String name) {
         Instant expiresAt = Instant.now().plus(SERVICE_TOKEN_LIFE);
-        return new ServiceToken(sign("service:" + name, List.of("SERVICE"), List.of(), null, expiresAt), expiresAt);
+        return new ServiceToken(sign("service:" + name, List.of("SERVICE"), List.of(), null, null, expiresAt), expiresAt);
     }
 
     List<String> permissions(List<String> roles) {
@@ -50,11 +50,14 @@ class AccessTokens {
                 .param("roles", roles).query(String.class).list();
     }
 
-    private String sign(String subject, List<String> roles, List<String> permissions, String sessionId, Instant expiresAt) {
+    private String sign(String subject, List<String> roles, List<String> permissions, String sessionId, Long secondFactorAt, Instant expiresAt) {
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder().issuer(ResourceServerAutoConfiguration.ISSUER).subject(subject)
                 .issuedAt(Instant.now()).expiresAt(expiresAt).claim("roles", roles).claim("permissions", permissions);
         if (sessionId != null) {
             claims.claim("sid", sessionId);
+        }
+        if (secondFactorAt != null) {
+            claims.claim(ResourceServerAutoConfiguration.SECOND_FACTOR_AT, secondFactorAt);
         }
         return encoder.encode(JwtEncoderParameters.from(header, claims.build())).getTokenValue();
     }

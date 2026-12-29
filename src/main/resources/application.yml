@@ -43,6 +43,8 @@ eureka:
     lease-renewal-interval-in-seconds: 5
     lease-expiration-duration-in-seconds: 15
 
+flags.enabled: true
+
 auth:
   # Base64 PKCS#8 RSA key. To rotate it, move the old value to JWT_PREVIOUS_KEY for a day and set a new one.
   signing-key: ${JWT_PRIVATE_KEY}

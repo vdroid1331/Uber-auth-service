@@ -92,6 +92,19 @@ class SigninService {
         return signedIn(account, App.ADMIN, client, settingUp ? totp.finishSetup(account.getId()) : null);
     }
 
+    /** For someone who is signed in already: refunds, role changes and exports ask for a new code. Returns a new access token. */
+    String confirm(Long userId, String sessionId, String code) {
+        UserAccount account = accounts.findById(userId).filter(UserAccount::isActive)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in again."));
+        limiter.check(FAILED, account.getEmail(), MAX_FAILED);
+        if (!account.isTotpEnabled() || !totp.verify(account, code) && !totp.useRecoveryCode(userId, code)) {
+            limiter.add(FAILED, account.getEmail(), LOCKOUT);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This code is wrong or was already used.");
+        }
+        limiter.clear(FAILED, account.getEmail());
+        return sessions.confirm(account, App.ADMIN, sessionId);
+    }
+
     private Result signedIn(UserAccount account, App app, Sessions.Client client, List<String> recoveryCodes) {
         Sessions.Tokens tokens = sessions.start(account, app, client);
         return new Result(new SigninView(null, null, null, null, recoveryCodes, accountService.view(account, app)), tokens);

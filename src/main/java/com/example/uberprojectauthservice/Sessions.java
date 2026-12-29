@@ -48,8 +48,8 @@ class Sessions {
         String id = UUID.randomUUID().toString();
         String agent = client.userAgent();
         db.sql("""
-                insert into user_session (id, user_id, app, user_agent, ip, created_at, last_used_at, expires_at)
-                values (?, ?, ?, ?, ?, utc_timestamp(6), utc_timestamp(6), utc_timestamp(6) + interval ? second)""")
+                insert into user_session (id, user_id, app, user_agent, ip, created_at, last_used_at, expires_at, second_factor_at)
+                values (?, ?, ?, ?, ?, utc_timestamp(6), utc_timestamp(6), utc_timestamp(6) + interval ? second, if(app = 'ADMIN', utc_timestamp(6), null))""")
                 .params(id, account.getId(), app.name(), agent != null && agent.length() > 255 ? agent.substring(0, 255) : agent,
                         client.ip(), life.toSeconds()).update();
         return issue(account, app, id, life);
@@ -114,11 +114,28 @@ class Sessions {
                         rs.getObject("last_used_at", LocalDateTime.class).toInstant(ZoneOffset.UTC), rs.getString("id").equals(currentId))).list();
     }
 
+    /** Remembers that a code was just entered. The new access token says so; the refresh token stays as it is. */
+    @Transactional
+    public String confirm(UserAccount account, App app, String sessionId) {
+        int open = db.sql("""
+                update user_session set second_factor_at = utc_timestamp(6)
+                where id = ? and user_id = ? and app = ? and revoked_at is null and expires_at > utc_timestamp(6)""")
+                .params(sessionId, account.getId(), app.name()).update();
+        if (open == 0) {
+            throw signInAgain();
+        }
+        return accessTokens.forUser(account, app, sessionId, secondFactorAt(sessionId));
+    }
+
+    private Long secondFactorAt(String sessionId) {
+        return db.sql("select timestampdiff(second, '1970-01-01', second_factor_at) from user_session where id = ?").param(sessionId).query(Long.class).optional().orElse(null);
+    }
+
     private Tokens issue(UserAccount account, App app, String sessionId, Duration life) {
         String refresh = Secrets.token();
         db.sql("insert into refresh_token (token_hash, session_id, created_at) values (?, ?, utc_timestamp(6))")
                 .params(Secrets.sha256(refresh), sessionId).update();
-        return new Tokens(account, app, accessTokens.forUser(account, app, sessionId), refresh, life);
+        return new Tokens(account, app, accessTokens.forUser(account, app, sessionId, secondFactorAt(sessionId)), refresh, life);
     }
 
     private static ResponseStatusException signInAgain() {

@@ -1,6 +1,8 @@
 package com.example.uberprojectauthservice;
 
 import com.example.contracts.App;
+import com.example.contracts.Flag;
+import com.example.websupport.Flags;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -36,13 +38,15 @@ class AuthController {
     private final Sessions sessions;
     private final RateLimiter limiter;
     private final AuthProperties properties;
+    private final Flags flags;
 
-    AuthController(AccountService accounts, SigninService signin, Sessions sessions, RateLimiter limiter, AuthProperties properties) {
+    AuthController(AccountService accounts, SigninService signin, Sessions sessions, RateLimiter limiter, AuthProperties properties, Flags flags) {
         this.accounts = accounts;
         this.signin = signin;
         this.sessions = sessions;
         this.limiter = limiter;
         this.properties = properties;
+        this.flags = flags;
     }
 
     @PostMapping("/signup/rider")
@@ -54,6 +58,9 @@ class AuthController {
     @PostMapping("/signup/driver")
     @ResponseStatus(HttpStatus.CREATED)
     AccountService.AccountView signUpDriver(@Valid @RequestBody Requests.Signup request, HttpServletRequest http) {
+        if (!flags.isOn(Flag.DRIVER_SIGNUP)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "We are not taking new drivers at the moment.");
+        }
         return signUp(App.DRIVER, request, http);
     }
 
@@ -70,6 +77,14 @@ class AuthController {
     @PostMapping("/signin/totp")
     ResponseEntity<SigninService.SigninView> secondStep(@Valid @RequestBody Requests.SecondStep request, HttpServletRequest http) {
         return answer(signin.secondStep(request, client(http)));
+    }
+
+    /** Staff only. Refunds, role changes and exports work for ten minutes after this. */
+    @PostMapping("/confirm")
+    ResponseEntity<Void> confirm(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody Requests.Confirm request) {
+        String access = signin.confirm(userId(jwt), jwt.getClaimAsString("sid"), request.code());
+        return ResponseEntity.noContent()
+                .header(HttpHeaders.SET_COOKIE, cookie(App.ADMIN.accessCookie(), access, App.ADMIN.path(), properties.accessTokenLife())).build();
     }
 
     @PostMapping("/refresh")

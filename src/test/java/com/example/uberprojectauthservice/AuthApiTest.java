@@ -1,6 +1,9 @@
 package com.example.uberprojectauthservice;
 
 import com.example.contracts.App;
+import com.example.contracts.Flag;
+import com.example.websupport.Flags;
+import com.example.websupport.ResourceServerAutoConfiguration;
 import com.jayway.jsonpath.JsonPath;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
@@ -18,6 +21,8 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -27,6 +32,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
@@ -47,8 +53,10 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -78,6 +86,8 @@ class AuthApiTest {
     private Totp totp;
     @MockitoBean
     private JavaMailSender mail;
+    @MockitoSpyBean
+    private Flags flags;
 
     private MvcTestResult send(HttpMethod method, String path, App app, String body, String token, Cookie... cookies) {
         var request = mvc.method(method).uri(path.startsWith("/internal") ? path : "/api/v1/auth/" + path).contentType(MediaType.APPLICATION_JSON);
@@ -340,6 +350,135 @@ class AuthApiTest {
         assertThat(post("signin/totp", null, json("{'challenge':'%s','code':'%s'}", third, recovery.getFirst()))).hasStatus(401);
         assertThat(db.sql("select totp_secret from user_account where email = ?").param(email).query(String.class).single())
                 .doesNotContain(read(setup, "$.totpSecret").toString());
+    }
+
+    /** A new member of staff with these roles, as the database sees them. */
+    private long staff(String email, String... roles) {
+        db.sql("insert into user_account (email, password_hash, created_at) values (?, 'x', utc_timestamp(6))").param(email).update();
+        long id = db.sql("select id from user_account where email = ?").param(email).query(Long.class).single();
+        for (String role : roles) {
+            db.sql("insert into user_role (user_id, role) values (?, ?)").params(id, role).update();
+        }
+        return id;
+    }
+
+    private MvcTestResult manage(HttpMethod method, String path, long actor, String body, String... authorities) {
+        return mvc.method(method).uri("/api/v1/auth/" + path).contentType(MediaType.APPLICATION_JSON).content(json(body))
+                .with(jwt().jwt(token -> token.subject(Long.toString(actor))).authorities(AuthorityUtils.createAuthorityList(authorities))).exchange();
+    }
+
+    private MvcTestResult manageStaff(HttpMethod method, String path, long actor, String body) {
+        return manage(method, path, actor, body, "staff:manage", ResourceServerAutoConfiguration.SECOND_FACTOR);
+    }
+
+    private List<String> audited(String target) {
+        return db.sql("select payload from outbox where topic = 'admin.action' and event_key = ? order by id").param(target).query(String.class).list();
+    }
+
+    @Test
+    void aFreshCodeIsNeededForRiskyChanges() throws Exception {
+        String email = "confirm@example.com";
+        staff(email, "SUPER_ADMIN");
+        db.sql("update user_account set password_hash = ? where email = ?").params(new BCryptPasswordEncoder().encode(PASSWORD), email).update();
+        MvcTestResult setup = signIn(App.ADMIN, email, PASSWORD);
+        byte[] secret = Totp.fromBase32(read(setup, "$.totpSecret"));
+        long step = Instant.now().getEpochSecond() / 30;
+        MvcTestResult done = post("signin/totp", null, json("{'challenge':'%s','code':'%s'}", read(setup, "$.challenge"), Totp.code(secret, step - 1)));
+        String token = access(done, App.ADMIN);
+        String invite = json("{'email':'new@example.com','roles':['FINANCE']}");
+        assertThat(send(HttpMethod.POST, "staff", null, invite, token)).hasStatus(201); // signing in counts as well
+
+        db.sql("update user_session set second_factor_at = utc_timestamp(6) - interval 1 hour").update();
+        Cookie refresh = done.getResponse().getCookie("admin_refresh");
+        String old = access(post("refresh", App.ADMIN, null, refresh), App.ADMIN);
+        String next = json("{'email':'other@example.com','roles':['FINANCE']}");
+        assertThat(send(HttpMethod.POST, "staff", null, next, old)).hasStatus(403).bodyJson().extractingPath("$.code").isEqualTo("SECOND_FACTOR_NEEDED");
+        assertThat(send(HttpMethod.POST, "confirm", null, json("{'code':'000'}"), old)).hasStatus(400);
+        MvcTestResult confirmed = send(HttpMethod.POST, "confirm", null, json("{'code':'%s'}", Totp.code(secret, step)), old);
+        assertThat(confirmed).hasStatus(204);
+        assertThat(send(HttpMethod.POST, "staff", null, next, access(confirmed, App.ADMIN))).hasStatus(201);
+    }
+
+    @Test
+    void anInvitedPersonChoosesTheirPassword() {
+        long admin = staff("inviter@example.com", "SUPER_ADMIN");
+        String body = "{'email':'Invited@example.com','roles':['SUPPORT_AGENT']}";
+        assertThat(manage(HttpMethod.POST, "staff", admin, body, "staff:manage")).hasStatus(403);
+        assertThat(manageStaff(HttpMethod.POST, "staff", admin, body)).hasStatus(201).bodyJson().isLenientlyEqualTo(json("{'email':'invited@example.com','roles':['SUPPORT_AGENT'],'suspended':false}"));
+        assertThat(manageStaff(HttpMethod.POST, "staff", admin, body)).hasStatus(409);
+        assertThat(manageStaff(HttpMethod.POST, "staff", admin, "{'email':'a@example.com','roles':['RIDER']}")).hasStatus(422);
+        String link = mailTo("invited@example.com", "5175/reset-password#token=(\\S+)");
+        assertThat(post("password/reset", null, json("{'token':'%s','password':'%s'}", link, PASSWORD))).hasStatus(204);
+        assertThat(signIn(App.ADMIN, "invited@example.com", PASSWORD)).hasStatusOk().bodyJson().extractingPath("$.next").isEqualTo("SET_UP_TOTP");
+        assertThat(signIn(App.RIDER, "invited@example.com", PASSWORD)).hasStatus(401);
+    }
+
+    @Test
+    void nobodyGetsMoreRightsThanTheyHave() {
+        long admin = staff("boss@example.com", "SUPER_ADMIN");
+        long manager = staff("manager@example.com", "OPS_MANAGER");
+        long agent = staff("agent@example.com", "SUPPORT_AGENT");
+        db.sql("insert into role_permission values ('OPS_MANAGER', 'staff:manage')").update();
+        try {
+            assertThat(manageStaff(HttpMethod.PUT, "staff/" + manager + "/roles", manager, "{'roles':['SUPER_ADMIN']}")).hasStatus(403); // their own
+            assertThat(manageStaff(HttpMethod.PUT, "staff/" + agent + "/roles", manager, "{'roles':['SUPER_ADMIN']}")).hasStatus(403);
+            assertThat(manageStaff(HttpMethod.PUT, "staff/" + agent + "/roles", manager, "{'roles':['FINANCE']}")).hasStatus(403);
+            assertThat(manageStaff(HttpMethod.PUT, "staff/" + admin + "/status", manager, "{'suspended':true,'reason':'x'}")).hasStatus(403);
+            assertThat(manageStaff(HttpMethod.PUT, "roles/OPS_MANAGER", manager, "{'permissions':['refund:approve']}")).hasStatus(403);
+            assertThat(manageStaff(HttpMethod.PUT, "roles/SUPPORT_AGENT", manager, "{'permissions':['ride:view','rider:view','support:handle','refund:approve']}")).hasStatus(403);
+            assertThat(manageStaff(HttpMethod.PUT, "roles/SUPER_ADMIN", admin, "{'permissions':[]}")).hasStatus(403);
+            assertThat(manageStaff(HttpMethod.PUT, "roles/RIDER", admin, "{'permissions':['ride:view']}")).hasStatus(404);
+            assertThat(manageStaff(HttpMethod.PUT, "staff/" + agent + "/roles", manager, "{'roles':['OPS_MANAGER','SUPPORT_AGENT']}")).hasStatusOk();
+            assertThat(audited("staff:" + agent)).singleElement().asString().contains("staff.roles", "\"before\":[\"SUPPORT_AGENT\"]", "\"after\":[\"OPS_MANAGER\",\"SUPPORT_AGENT\"]");
+        } finally {
+            db.sql("delete from role_permission where role = 'OPS_MANAGER' and permission = 'staff:manage'").update();
+        }
+        assertThat(manageStaff(HttpMethod.PUT, "roles/SUPPORT_AGENT", admin, "{'permissions':['ride:view','rider:view','support:handle','review:moderate']}")).hasStatusOk();
+        assertThat(manage(HttpMethod.GET, "roles", admin, "", "staff:manage")).bodyText().contains("review:moderate");
+        assertThat(audited("role:SUPPORT_AGENT")).hasSize(1);
+        db.sql("delete from role_permission where role = 'SUPPORT_AGENT' and permission = 'review:moderate'").update();
+    }
+
+    @Test
+    void oneSuperAdminAlwaysRemains() throws Exception {
+        long first = staff("last1@example.com", "SUPER_ADMIN");
+        long second = staff("last2@example.com", "SUPER_ADMIN");
+        List<Long> others = db.sql("select user_id from user_role where role = 'SUPER_ADMIN' and user_id not in (?, ?)").params(first, second).query(Long.class).list();
+        db.sql("update user_account set status = 'SUSPENDED' where id in (:ids)").param("ids", others).update();
+        try (ExecutorService threads = Executors.newFixedThreadPool(2)) {
+            List<Callable<Integer>> both = List.of(
+                    () -> manageStaff(HttpMethod.PUT, "staff/" + second + "/roles", first, "{'roles':['FINANCE']}").getResponse().getStatus(),
+                    () -> manageStaff(HttpMethod.PUT, "staff/" + first + "/roles", second, "{'roles':['FINANCE']}").getResponse().getStatus());
+            assertThat(threads.invokeAll(both).stream().map(Future::resultNow).toList()).containsOnlyOnce(200);
+        } finally {
+            db.sql("update user_account set status = 'ACTIVE' where id in (:ids)").param("ids", others).update();
+        }
+    }
+
+    @Test
+    void aSuspendedPersonIsSignedOutAndStaysOut() throws Exception {
+        MvcTestResult signUp = signUp(App.DRIVER, "stopped@example.com");
+        long id = ((Number) read(signUp, "$.id")).longValue();
+        Cookie refresh = signIn(App.DRIVER, "stopped@example.com", PASSWORD).getResponse().getCookie("driver_refresh");
+        String path = "users/" + id + "/status";
+        String stop = "{'suspended':true,'reason':'Unsafe driving'}";
+        assertThat(manage(HttpMethod.PUT, path, 1, stop, "rider:manage")).hasStatus(403); // this is a driver
+        assertThat(manage(HttpMethod.PUT, path, 1, stop, "driver:approve")).hasStatus(204);
+        assertThat(manage(HttpMethod.PUT, path, 1, stop, "driver:approve")).hasStatus(204);
+        assertThat(audited("driver:" + id)).singleElement().asString().contains("Unsafe driving", "SUSPENDED");
+        assertThat(db.sql("select payload from outbox where topic = 'account.status' and event_key = ?").param(id).query(String.class).list()).singleElement().asString().contains("\"suspended\":true");
+        assertThat(post("refresh", App.DRIVER, null, refresh)).hasStatus(401);
+        assertThat(signIn(App.DRIVER, "stopped@example.com", PASSWORD)).hasStatus(401);
+        assertThat(manage(HttpMethod.PUT, path, 1, "{'suspended':false,'reason':'Talked to them'}", "driver:approve")).hasStatus(204);
+        assertThat(signIn(App.DRIVER, "stopped@example.com", PASSWORD)).hasStatusOk();
+        assertThat(manage(HttpMethod.PUT, "users/" + staff("notauser@example.com", "FINANCE") + "/status", 1, stop, "driver:approve", "rider:manage")).hasStatus(404);
+    }
+
+    @Test
+    void driverSignUpCanBeSwitchedOff() {
+        doReturn(false).when(flags).isOn(Flag.DRIVER_SIGNUP);
+        assertThat(signUp(App.DRIVER, "toolate@example.com")).hasStatus(503);
+        assertThat(signUp(App.RIDER, "stillfine@example.com")).hasStatus(201);
     }
 
     @Test
